@@ -139,7 +139,25 @@ anonymous_client # 未登录，用于鉴权用例
 
 ---
 
-## 五、常见问题
+## 五、性能测试（JMeter）
+
+用 200 并发压「领用列表」接口，先暴露慢 SQL，加索引后再压一次：
+
+| 指标 | 优化前 | 优化后 | 提升 |
+|---|---:|---:|---:|
+| P95 | 3692 ms | **867 ms** | **4.3x** |
+| 平均响应 | 2400 ms | 496 ms | 4.8x |
+| TPS | 70 | **200** | **2.8x** |
+| 错误率 | 0% | 0% | — |
+
+瓶颈定位：`EXPLAIN` 显示 `type=ALL / rows=99375 / Using filesort`，
+加 `(create_time, id)` 联合索引后变成 `type=index / rows=10 / Backward index scan`。
+
+压测脚本、造数据 SQL、详细对比见 [`perf/README.md`](perf/README.md)。
+
+---
+
+## 六、常见问题
 
 **Q：为什么 CI 里不直接连真实后端？**
 A：CI 没有 MySQL/Redis，也起不了整套 Spring Boot。所以用 `mock_server.py` 模拟同样的契约，

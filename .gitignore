@@ -12,6 +12,11 @@ __pycache__/
 report/
 logs/
 
+# 压测产物（jtl 是逐请求明细，动辄几十 MB，不进仓库）
+perf/*.jtl
+perf/report_*/
+perf/*.log
+
 # IDE
 .idea/
 .vscode/
