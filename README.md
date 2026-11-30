@@ -141,17 +141,21 @@ anonymous_client # 未登录，用于鉴权用例
 
 ## 五、性能测试（JMeter）
 
-用 200 并发压「领用列表」接口，先暴露慢 SQL，加索引后再压一次：
+用 200 并发压「领用列表」接口，分两步优化，每步都用数据验证：
 
-| 指标 | 优化前 | 优化后 | 提升 |
+| 指标 | 基线 | 加联合索引 | 索引 + 消除 N+1 |
 |---|---:|---:|---:|
-| P95 | 3692 ms | **867 ms** | **4.3x** |
-| 平均响应 | 2400 ms | 496 ms | 4.8x |
-| TPS | 70 | **200** | **2.8x** |
-| 错误率 | 0% | 0% | — |
+| **P95** | 3692 ms | 867 ms | **216 ms** |
+| 平均响应 | 2400 ms | 496 ms | 111 ms |
+| **TPS** | 70 | 200 | **333** |
+| 错误率 | 0% | 0% | 0% |
 
-瓶颈定位：`EXPLAIN` 显示 `type=ALL / rows=99375 / Using filesort`，
-加 `(create_time, id)` 联合索引后变成 `type=index / rows=10 / Backward index scan`。
+**总提升：P95 降低 17 倍，TPS 提升 4.7 倍。**
+
+- **第一步**：`EXPLAIN` 显示 `type=ALL / rows=99375 / Using filesort`，
+  加 `(create_time, id)` 联合索引后变成 `type=index / rows=10 / Backward index scan`；
+- **第二步**：列表接口存在 N+1 查询（一页 10 条产生 22 条 SQL），
+  改成批量 `IN` 查询后降到 4 条。
 
 压测脚本、造数据 SQL、详细对比见 [`perf/README.md`](perf/README.md)。
 

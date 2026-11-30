@@ -55,18 +55,22 @@ jmeter -n -t perf/requisition.jmx -l perf/before.jtl -e -o perf/report_before
 - `-l` 结果文件（jtl，CSV）
 - `-e -o` 生成 HTML 报告
 
-## 五、结果对比
+## 五、结果对比（三轮）
 
-| 指标 | 优化前 | 优化后 | 提升 |
+| 指标 | 基线（无索引） | 加联合索引 | 索引 + 消除 N+1 |
 |---|---:|---:|---:|
-| 平均响应 | 2400 ms | **496 ms** | **4.8x** |
-| P50 | 2471 ms | 512 ms | 4.8x |
-| P90 | 3416 ms | 790 ms | 4.3x |
-| **P95** | **3692 ms** | **867 ms** | **4.3x** |
-| P99 | 4163 ms | 1024 ms | 4.1x |
-| 最大 | 4820 ms | 1229 ms | 3.9x |
-| **TPS** | **70** | **200** | **2.8x** |
-| 错误率 | 0% | 0% | — |
+| 平均响应 | 2400 ms | 496 ms | **111 ms** |
+| P50 | 2471 ms | 512 ms | 102 ms |
+| P90 | 3416 ms | 790 ms | 184 ms |
+| **P95** | **3692 ms** | **867 ms** | **216 ms** |
+| P99 | 4163 ms | 1024 ms | 289 ms |
+| 最大 | 4820 ms | 1229 ms | 397 ms |
+| **TPS** | **70** | **200** | **333** |
+| 错误率 | 0% | 0% | 0% |
+
+**总提升：P95 从 3692ms 降到 216ms（17.1 倍），TPS 从 70 提升到 333（4.7 倍）。**
+
+单次列表请求的 SQL 条数：**22 条 → 4 条**。
 
 ## 六、慢在哪：EXPLAIN
 
@@ -92,21 +96,43 @@ rows:  10                        <- 只扫 10 行
 Extra: Backward index scan       <- 索引天然有序，不需要 filesort
 ```
 
-## 七、还剩什么问题
+## 七、第二步优化：消除 N+1 查询
 
 加索引只解决了「排序」这一半。`RequisitionServiceImpl.pageList()` 里还有 **N+1 查询**：
 
 ```java
+// 优化前：每条记录查两次库
 result.getRecords().forEach(r -> {
-    r.setUser(sysUserMapper.selectById(r.getUserId()));        // 每行 1 次
-    r.setChemicalInfo(chemicalInfoMapper.selectById(r.getChemicalId())); // 每行 1 次
+    r.setUser(sysUserMapper.selectById(r.getUserId()));
+    r.setChemicalInfo(chemicalInfoMapper.selectById(r.getChemicalId()));
 });
 ```
 
-一页 10 条记录 = **1 次主查询 + 20 次主键查询 = 21 条 SQL**。这是优化后仍有 496ms 的主要原因。
+一页 10 条记录 = **1 次 COUNT + 1 次分页查询 + 20 次主键查询 = 22 条 SQL**。
 
-**下一步**：改成批量查询（`selectBatchIds`）或一次 join，能把 21 条压到 2-3 条，
-预计 P95 还能再降一半以上。
+**优化后**：先收集 id，批量查一次，再用 Map 回填：
+
+```java
+Set<Long> userIds = records.stream().map(Requisition::getUserId)
+        .filter(Objects::nonNull).collect(Collectors.toSet());
+Map<Long, SysUser> userMap = sysUserMapper
+        .selectList(new LambdaQueryWrapper<SysUser>().in(SysUser::getId, userIds))
+        .stream().collect(Collectors.toMap(SysUser::getId, u -> u));
+// chemicalInfo 同理
+records.forEach(r -> {
+    r.setUser(userMap.get(r.getUserId()));
+    r.setChemicalInfo(chemicalMap.get(r.getChemicalId()));
+});
+```
+
+SQL 从 **22 条降到 4 条**（COUNT + 分页 + 用户 IN + 化学品 IN），
+P95 从 867ms 再降到 **216ms**。
+
+> 验证方法：只发一次请求，然后数后端日志里的 `Preparing:` 条数：
+> ```bash
+> docker logs --since 5s chemical-backend | Select-String "Preparing:" | Measure-Object
+> ```
+
 
 ## 八、清理
 

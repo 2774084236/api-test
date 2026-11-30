@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
-"""对比压测前后指标"""
+"""对比三轮压测：基线 / 加索引后 / 加索引+N+1 优化后"""
 import csv
 import statistics
-import sys
+
+STAGES = [
+    ("基线（无索引）", "perf/before.jtl", 57.0),
+    ("加联合索引", "perf/after.jtl", 20.0),
+    ("索引 + 消除 N+1", "perf/after_n1.jtl", 12.0),
+]
 
 
-def load(path, label_prefix="GET"):
+def load(path):
     rows = []
     with open(path, newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
-            if r["label"].startswith(label_prefix):
+            if r["label"].startswith("GET"):
                 rows.append((int(r["elapsed"]), r["success"] == "true"))
     lat = sorted(x[0] for x in rows)
     n = len(lat)
@@ -27,34 +32,38 @@ def load(path, label_prefix="GET"):
 
 
 def main():
-    before = load("perf/before.jtl")
-    after = load("perf/after.jtl")
-    # 两轮的实际持续时长（秒），从 JMeter 汇总行读取
-    secs_before, secs_after = 57.0, 20.0
-    before["tps"] = before["n"] / secs_before
-    after["tps"] = after["n"] / secs_after
+    data = []
+    for name, path, secs in STAGES:
+        d = load(path)
+        d["tps"] = d["n"] / secs
+        data.append((name, d))
 
-    print(f"{'指标':<10}{'优化前':>14}{'优化后':>14}{'提升':>12}")
-    print("-" * 52)
+    cols = [name for name, _ in data]
+    width = 18
 
-    def line(name, a, b, fmt="{:.0f}", better_low=True):
-        if a == 0:
-            ratio = "-"
-        else:
-            r = a / b if better_low else b / a
-            ratio = f"{r:.1f}x"
-        print(f"{name:<10}{fmt.format(a):>14}{fmt.format(b):>14}{ratio:>12}")
+    header = f"{'指标':<12}" + "".join(f"{c:>{width}}" for c in cols)
+    print(header)
+    print("-" * len(header.encode("utf-8")) if False else "-" * (12 + width * len(cols)))
 
-    line("平均响应(ms)", before["avg"], after["avg"])
-    line("P50(ms)", before["p50"], after["p50"])
-    line("P90(ms)", before["p90"], after["p90"])
-    line("P95(ms)", before["p95"], after["p95"])
-    line("P99(ms)", before["p99"], after["p99"])
-    line("最大(ms)", before["max"], after["max"])
-    line("TPS", before["tps"], after["tps"], "{:.0f}", better_low=False)
-    print(f"{'错误率':<10}{before['err']/before['n']*100:>13.1f}%{after['err']/after['n']*100:>13.1f}%")
-    print(f"{'样本数':<10}{before['n']:>14}{after['n']:>14}")
+    def line(label, key, fmt="{:.0f}", unit=""):
+        cells = "".join(f"{fmt.format(d[key]):>{width - len(unit)}}{unit}" for _, d in data)
+        print(f"{label:<12}{cells}")
+
+    line("平均响应", "avg", unit="ms")
+    line("P50", "p50", unit="ms")
+    line("P90", "p90", unit="ms")
+    line("P95", "p95", unit="ms")
+    line("P99", "p99", unit="ms")
+    line("最大", "max", unit="ms")
+    line("TPS", "tps", "{:.0f}")
+    print(f"{'错误率':<12}" + "".join(f"{d['err']/d['n']*100:>{width}.1f}%" for _, d in data))
+
+    base = data[0][1]
+    final = data[-1][1]
+    print()
+    print(f"总提升：P95 {base['p95']}ms -> {final['p95']}ms（{base['p95']/final['p95']:.1f}x），"
+          f"TPS {base['tps']:.0f} -> {final['tps']:.0f}（{final['tps']/base['tps']:.1f}x）")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
