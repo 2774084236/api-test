@@ -1,0 +1,6 @@
+# 仅用于接口自动化测试：给 backend 加一个宿主端口映射
+# 不影响 E:\chemical\docker-compose.yml 原文件
+services:
+  backend:
+    ports:
+      - "8081:8080"

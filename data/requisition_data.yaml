@@ -1,0 +1,26 @@
+# 领用模块测试数据（真实系统：POST /api/requisition）
+# 注意：真实系统的业务异常统一返回 HTTP 400 + code 400 + message
+
+- case: 正常领用
+  quantity: 1
+  expect_http: 200
+  expect_message: 领用申请提交成功
+
+- case: 数量超过库存
+  quantity: 999999
+  expect_http: 400
+  expect_message: 库存不足
+
+- case: 库存记录不存在
+  inventory_id: 999999
+  quantity: 1
+  expect_http: 400
+  expect_message: 库存记录不存在
+
+# 下面这条是已发现的缺陷：系统没有校验数量必须大于 0
+# 传 -5 居然能提交成功，会生成一条负数领用单
+- case: 数量为负数（已知缺陷）
+  quantity: -5
+  expect_http: 400
+  expect_message: 领用数量必须大于 0
+  known_bug: true

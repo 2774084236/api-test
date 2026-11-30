@@ -1,0 +1,5 @@
+pytest>=7.4
+requests>=2.31
+PyYAML>=6.0
+allure-pytest>=2.13
+pytest-html>=4.1
